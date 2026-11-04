@@ -155,7 +155,7 @@ document.addEventListener("DOMContentLoaded", function () {
     fetch("https://idpy-admin.vercel.app/api/sites/cabana-del-arbol/config")
       .then(function (res) { return res.ok ? res.json() : null; })
       .then(function (remote) {
-        if (!remote) return;
+        if (!remote || !remote.updatedAt || remote.unconfigured) return;
 
         // WhatsApp
         if (remote.whatsapp) {

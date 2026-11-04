@@ -12,8 +12,13 @@ document.addEventListener("DOMContentLoaded", function () {
     document.documentElement.classList.add("demo-expired");
     const screen = document.createElement("main");
     screen.className = "demo-expired-screen";
+    const bizName =
+      (typeof SITE_CONFIG !== "undefined" &&
+        SITE_CONFIG.business &&
+        SITE_CONFIG.business.name) ||
+      "Vista Previa";
     screen.innerHTML =
-      '<p class="demo-expired-logo">Cabaña <span>del Árbol</span></p>' +
+      '<p class="demo-expired-logo">' + bizName + "</p>" +
       '<h1 class="demo-expired-title">Esta vista previa ha finalizado</h1>' +
       '<p class="demo-expired-text">La demo de la web estuvo disponible por ' +
       demo.days +

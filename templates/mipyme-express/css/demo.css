@@ -37,7 +37,7 @@ body.has-demo-bar {
 }
 
 body.has-demo-bar .navbar {
-  top: calc(var(--demo-bar-h) + 1rem);
+  top: var(--demo-bar-h);
 }
 
 /* Demo vencida: pantalla completa, sin acceso al contenido */

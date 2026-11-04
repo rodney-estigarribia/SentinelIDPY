@@ -90,4 +90,10 @@ document.addEventListener("DOMContentLoaded", function () {
       );
     }
   }
+
+  // ── 6. Año actual automático ───────────────────────────────────────────
+  const yearEl = document.getElementById("current-year");
+  if (yearEl) {
+    yearEl.textContent = new Date().getFullYear();
+  }
 });
