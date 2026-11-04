@@ -154,3 +154,29 @@ Se completó el relevamiento exhaustivo de las **16 páginas actuales** de `myli
   * Diseñar flujo automatizado post-consulta para elevar la reputación de 17 reseñas hacia más de 100 opiniones verificadas.
 * **Google Search & Motores de IA**:
   * Código JSON-LD inyectado en el `head` con tipo `MedicalBusiness`, geo-coordenadas en Asunción y catálogo de estudios para que ChatGPT y Google Gemini respondan con exactitud médica.
+
+---
+
+## 🎨 6. Guía de Identidad Visual Real & Criterios de Rediseño (Post-Respuesta)
+
+> [!WARNING]
+> **Lección de Diseño & Feedback de Rodney**:
+> La primera maqueta preliminar utilizó un estilo genérico de IA (verde bosque victoriano `#1e3a34`, tipografía serif clásica *Cormorant Garamond* y detalles dorados `#c5a059`), el cual **no refleja en absoluto** la identidad de marca de My Life. Es fundamental respetar el lenguaje visual médico, fresco y luminoso característico de la clínica.
+
+### Identidad Visual Real de My Life (Extraída de sus activos reales)
+1. **Paleta Cromática Oficial**:
+   * **Color Primario Clínico**: Cyan / Azul Médico Brillante (`#00AEEF` / `#00B4DC` / `#0BBBEF`), tono distintivo de su isotipo y acentos en `mylife.com.py`.
+   * **Superficies y Fondos**: Blanco puro (`#FFFFFF`) y grises clínicos ultra claros (`#F8FAFC`, `#EDF2F7`).
+   * **Tipografía y Textos**: Gris grafito / Slate oscuro (`#1E293B`, `#334155`), evitando negro puro `#000000` para mantener ligereza visual.
+   * **Acento de Conversión**: Verde WhatsApp oficial (`#25D366`).
+2. **Tipografía de Marca**:
+   * Familia tipográfica: **Sans-serif limpia, moderna y humanista/geométrica** (*Plus Jakarta Sans*, *Montserrat* o *Inter*).
+   * Prohibido el uso de serifs arcaicas o adornadas para este cliente; la marca comunica ciencia contemporánea, precisión y cercanía.
+3. **Tratamiento Fotográfico y Composición**:
+   * Fondos blancos y luminosos, luz natural clínica.
+   * Fotografía real de los equipos biomédicos (InBody 570 en consultorio) y de la Lic. Carolina Sosky en consulta o participaciones en medios.
+   * Mucho espacio en blanco (*whitespace*), tarjetas flotantes limpias con sombras suaves (`rgba(0,0,0,0.04)`), sin gradientes densos ni elementos oscuros.
+
+### Hoja de Ruta Inmediata
+1. **Paso Actual**: Esperar las respuestas de la Lic. Carolina Sosky a las 5 preguntas enviadas por WhatsApp.
+2. **Paso Siguiente**: En cuanto el cliente responda, rediseñar las maquetas visuales (desktop y mobile) aplicando estrictamente esta guía de identidad real (`#00B4DC` + blanco + sans-serif moderna), reemplazando cualquier vestigio del estilo anterior.
