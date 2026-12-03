@@ -12,7 +12,7 @@ export async function ensureDbSchema(force = false): Promise<boolean> {
     return false;
   }
 
-  const SCHEMA_VERSION_TARGET = 7;
+  const SCHEMA_VERSION_TARGET = 12;
 
   initPromise = (async () => {
     try {
@@ -69,6 +69,15 @@ export async function ensureDbSchema(force = false): Promise<boolean> {
       ADD COLUMN IF NOT EXISTS infrastructure JSONB,
       ADD COLUMN IF NOT EXISTS client_type TEXT DEFAULT 'real',
       ADD COLUMN IF NOT EXISTS service_package TEXT DEFAULT 'custom',
+      ADD COLUMN IF NOT EXISTS lead_stage TEXT DEFAULT 'primer_contacto',
+      ADD COLUMN IF NOT EXISTS deal_value INTEGER DEFAULT 0,
+      ADD COLUMN IF NOT EXISTS deal_currency TEXT DEFAULT 'PYG',
+      ADD COLUMN IF NOT EXISTS deal_recurrence TEXT DEFAULT 'one_off',
+      ADD COLUMN IF NOT EXISTS next_action TEXT,
+      ADD COLUMN IF NOT EXISTS next_action_date TEXT,
+      ADD COLUMN IF NOT EXISTS last_contact_date TEXT,
+      ADD COLUMN IF NOT EXISTS lost_reason TEXT,
+      ADD COLUMN IF NOT EXISTS interactions JSONB,
       ADD COLUMN IF NOT EXISTS billing_email TEXT,
       ADD COLUMN IF NOT EXISTS portal_email TEXT,
       ADD COLUMN IF NOT EXISTS billing_details JSONB;
@@ -252,73 +261,63 @@ export async function ensureDbSchema(force = false): Promise<boolean> {
           ${c.id}, ${c.name}, ${c.legalName || null}, ${c.ruc || null}, ${c.email || null}, ${c.phone || null}, ${c.company || null}, ${c.notes || null},
           ${c.status || 'active'}, ${c.acquisitionChannel || 'direct'}, ${(c as any).clientType || 'real'}, ${(c as any).servicePackage || 'custom'},
           ${(c as any).billingEmail || null}, ${(c as any).portalEmail || null}, ${JSON.stringify((c as any).billingDetails || {})}, ${c.driveFolderUrl || null}, ${JSON.stringify(c.timeline || [])}, ${JSON.stringify(c.infrastructure || {})}
-        ) ON CONFLICT (id) DO NOTHING;
+        ) ON CONFLICT (id) DO UPDATE SET
+          name = EXCLUDED.name,
+          legal_name = EXCLUDED.legal_name,
+          ruc = EXCLUDED.ruc,
+          email = EXCLUDED.email,
+          phone = EXCLUDED.phone,
+          company = EXCLUDED.company,
+          notes = EXCLUDED.notes,
+          status = EXCLUDED.status,
+          acquisition_channel = EXCLUDED.acquisition_channel,
+          client_type = EXCLUDED.client_type,
+          service_package = EXCLUDED.service_package,
+          billing_email = EXCLUDED.billing_email,
+          portal_email = EXCLUDED.portal_email,
+          drive_folder_url = EXCLUDED.drive_folder_url,
+          timeline = EXCLUDED.timeline,
+          infrastructure = EXCLUDED.infrastructure,
+          updated_at = NOW();
       `;
     }
     await sql`SELECT setval('clients_id_seq', (SELECT GREATEST(MAX(id), 1) FROM clients));`;
 
-    // 3. Sync all sites (including Cabaña del Árbol #11, Don Mendoza #12, Terrazas Bungalow #13, M365 #201)
-    for (const s of INITIAL_SITES) {
-      await sql`
-        INSERT INTO sites (
-          id, client_id, name, type, url, token, disk_allocated_gb,
-          status, last_status_code, last_response_time_ms, last_checked_at, last_backup_at,
-          wp_version, php_version, ssl_days_left, site_health_score, pending_updates,
-          wordfence_stats, performance_info, metadata, category, provider, billing, relationships, roadmap_notes, service_group, site_config
-        ) VALUES (
-          ${s.id}, ${s.clientId}, ${s.name}, ${s.type}, ${s.url}, ${s.token}, ${s.diskAllocatedGb},
-          ${s.status}, ${s.lastStatusCode}, ${s.lastResponseTimeMs}, ${s.lastCheckedAt ? new Date(s.lastCheckedAt) : null}, ${s.lastBackupAt ? new Date(s.lastBackupAt) : null},
-          ${s.wpVersion}, ${s.phpVersion}, ${s.sslDaysLeft}, ${JSON.stringify(s.siteHealthScore || {})}, ${JSON.stringify(s.pendingUpdates || {})},
-          ${JSON.stringify(s.wordfenceStats || {})}, ${JSON.stringify(s.performanceInfo || {})}, ${JSON.stringify(s.metadata || {})}, ${s.category}, ${s.provider},
-          ${JSON.stringify(s.billing || {})}, ${JSON.stringify(s.relationships || {})}, ${s.roadmapNotes || null}, ${s.serviceGroup}, ${JSON.stringify((s as any).siteConfig || {})}
-        ) ON CONFLICT (id) DO UPDATE SET
-          client_id = EXCLUDED.client_id,
-          name = EXCLUDED.name,
-          type = EXCLUDED.type,
-          url = EXCLUDED.url,
-          category = COALESCE(EXCLUDED.category, sites.category),
-          provider = COALESCE(EXCLUDED.provider, sites.provider),
-          service_group = EXCLUDED.service_group,
-          site_config = COALESCE(sites.site_config, EXCLUDED.site_config),
-          updated_at = NOW();
-      `;
-    }
-    await sql`SELECT setval('sites_id_seq', (SELECT GREATEST(MAX(id), 1) FROM sites));`;
-
-    // 3.1 Auto-heal updates to match MainWP (12 updates: 5 plugins, 7 translations)
-    try {
-      const site1 = await sql`SELECT pending_updates FROM sites WHERE id = 1 LIMIT 1;`;
-      const p1 = site1[0]?.pending_updates as { details?: unknown[] } | undefined;
-      if (!p1 || !p1.details || p1.details.length === 0) {
-        const { INITIAL_SITES } = await import('@/lib/initial-data');
-        for (const sId of [1, 4, 6, 10]) {
-          const freshSite = INITIAL_SITES.find((s) => s.id === sId);
-          if (freshSite && freshSite.pendingUpdates) {
-            await sql`
-              UPDATE sites 
-              SET pending_updates = ${JSON.stringify(freshSite.pendingUpdates)}
-              WHERE id = ${sId};
-            `;
-          }
-        }
-      }
-    } catch {
-      // non-blocking
-    }
-
-    // 4. Check if service_groups is empty, seed if empty
-    const groupCount = await sql`SELECT COUNT(*)::int as count FROM service_groups`;
-    if (groupCount[0].count === 0) {
-      const { INITIAL_SERVICE_GROUPS } = await import('@/lib/initial-data');
-      for (const g of INITIAL_SERVICE_GROUPS) {
+    // 3. Seed initial sites ONLY if the sites table is empty (respects deletions & live updates)
+    const siteCountRows = await sql`SELECT COUNT(*)::int AS cnt FROM sites;`;
+    if ((siteCountRows[0]?.cnt ?? 0) === 0) {
+      for (const s of INITIAL_SITES) {
         await sql`
-          INSERT INTO service_groups (id, client_id, name, description)
-          VALUES (${g.id}, ${g.clientId}, ${g.name}, ${g.description || null})
-          ON CONFLICT (id) DO NOTHING;
+          INSERT INTO sites (
+            id, client_id, name, type, url, token, disk_allocated_gb,
+            status, last_status_code, last_response_time_ms, last_checked_at, last_backup_at,
+            wp_version, php_version, ssl_days_left, site_health_score, pending_updates,
+            wordfence_stats, performance_info, metadata, category, provider, billing, relationships, roadmap_notes, service_group, site_config
+          ) VALUES (
+            ${s.id}, ${s.clientId}, ${s.name}, ${s.type}, ${s.url}, ${s.token}, ${s.diskAllocatedGb},
+            ${s.status}, ${s.lastStatusCode}, ${s.lastResponseTimeMs}, ${s.lastCheckedAt ? new Date(s.lastCheckedAt) : null}, ${s.lastBackupAt ? new Date(s.lastBackupAt) : null},
+            ${s.wpVersion}, ${s.phpVersion}, ${s.sslDaysLeft}, ${JSON.stringify(s.siteHealthScore || {})}, ${JSON.stringify(s.pendingUpdates || {})},
+            ${JSON.stringify(s.wordfenceStats || {})}, ${JSON.stringify(s.performanceInfo || {})}, ${JSON.stringify(s.metadata || {})}, ${s.category}, ${s.provider},
+            ${JSON.stringify(s.billing || {})}, ${JSON.stringify(s.relationships || {})}, ${s.roadmapNotes || null}, ${s.serviceGroup}, ${JSON.stringify((s as any).siteConfig || {})}
+          ) ON CONFLICT (id) DO NOTHING;
         `;
       }
-      await sql`SELECT setval('service_groups_id_seq', (SELECT GREATEST(MAX(id), 1) FROM service_groups));`;
+      await sql`SELECT setval('sites_id_seq', (SELECT GREATEST(MAX(id), 1) FROM sites));`;
     }
+
+    // 4. Synchronize service_groups
+    const { INITIAL_SERVICE_GROUPS } = await import('@/lib/initial-data');
+    for (const g of INITIAL_SERVICE_GROUPS) {
+      await sql`
+        INSERT INTO service_groups (id, client_id, name, description)
+        VALUES (${g.id}, ${g.clientId}, ${g.name}, ${g.description || null})
+        ON CONFLICT (id) DO UPDATE SET
+          client_id = EXCLUDED.client_id,
+          name = EXCLUDED.name,
+          description = EXCLUDED.description;
+      `;
+    }
+    await sql`SELECT setval('service_groups_id_seq', (SELECT GREATEST(MAX(id), 1) FROM service_groups));`;
 
     // 5. Check if projects is empty, seed if empty
     const projCount = await sql`SELECT COUNT(*)::int as count FROM projects`;

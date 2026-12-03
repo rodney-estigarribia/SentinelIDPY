@@ -23,3 +23,9 @@ __pycache__/
 .idea/
 .planning/
 mock_sentinel_server.py
+
+# Personal mentoring & finances (local only)
+mentoria/
+
+# Local MainWP Docker migration (local only)
+mainwp-local/

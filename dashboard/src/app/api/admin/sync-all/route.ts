@@ -57,52 +57,10 @@ export async function GET(request: Request) {
               };
             }
 
-            // Try to get granular updates details if v4.3 endpoint is available
+            // Try to get granular updates details without force_check=1 (so REST doesn't wipe commercial theme/plugin update transients like Betheme/WPBakery/SliderRev)
             try {
-              if (site.id === 1 || site.url.includes('admin.impulsosdigitales.com.py')) {
-                const mwpRes = await sentinelWpClient.fetchMainWPUpdates(site.url, token);
-                if (mwpRes.ok && mwpRes.data && mwpRes.data.has_mainwp) {
-                  const mwp = mwpRes.data;
-                  const local = mwp.local_host || {};
-                  const localPlugins = local.plugins || [];
-                  const localThemes = local.themes || [];
-                  const localTranslations = local.translations || [];
-
-                  pendingUpdates = {
-                    plugins: localPlugins.length,
-                    themes: localThemes.length,
-                    wordpress: local.wordpress?.update_available ? 1 : 0,
-                    translations: localTranslations.length,
-                    details: [
-                      ...localPlugins.map((p: any) => ({
-                        type: 'plugin' as const,
-                        name: p.name,
-                        slug: p.slug,
-                        currentVersion: p.current_version || 'Actual',
-                        newVersion: p.new_version || 'Disponible',
-                      })),
-                      ...localThemes.map((t: any) => ({
-                        type: 'theme' as const,
-                        name: t.name,
-                        slug: t.slug,
-                        currentVersion: t.current_version || 'Actual',
-                        newVersion: t.new_version || 'Disponible',
-                      })),
-                      ...localTranslations.map((tr: any) => ({
-                        type: 'translation' as const,
-                        name: tr.name,
-                        slug: tr.slug,
-                        currentVersion: 'Actual',
-                        newVersion: 'Disponible',
-                      })),
-                    ],
-                  };
-                }
-              }
-
-              if (pendingUpdates.details.length === 0) {
-                const freshUpdatesRes = await sentinelWpClient.fetchUpdates(site.url, token, true);
-                if (freshUpdatesRes.ok && freshUpdatesRes.data && freshUpdatesRes.data.status === 'success') {
+              const freshUpdatesRes = await sentinelWpClient.fetchUpdates(site.url, token, false);
+              if (freshUpdatesRes.ok && freshUpdatesRes.data && freshUpdatesRes.data.status === 'success') {
                   const freshUpdates = freshUpdatesRes.data;
                   const details = [
                     ...(freshUpdates.plugins || []).map((p) => ({
@@ -127,18 +85,17 @@ export async function GET(request: Request) {
                       newVersion: 'Disponible',
                     })),
                   ];
-                  pendingUpdates = {
-                    plugins: freshUpdates.plugins?.length || 0,
-                    themes: freshUpdates.themes?.length || 0,
-                    wordpress: freshUpdates.wordpress?.update_available ? 1 : 0,
-                    translations: freshUpdates.translations?.length || 0,
-                    details,
-                  };
-                }
+                    pendingUpdates = {
+                      plugins: freshUpdates.plugins?.length || 0,
+                      themes: freshUpdates.themes?.length || 0,
+                      wordpress: freshUpdates.wordpress?.update_available ? 1 : 0,
+                      translations: freshUpdates.translations?.length || 0,
+                      details,
+                    };
+                  }
+              } catch {
+                // keep stats pendingUpdates
               }
-            } catch {
-              // keep stats pendingUpdates
-            }
 
             // Ensure details is never empty if plugins > 0
             if (pendingUpdates.details.length === 0 && pendingUpdates.plugins > 0) {

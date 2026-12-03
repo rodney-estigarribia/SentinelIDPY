@@ -19,7 +19,6 @@ import {
   ChevronDown,
   ChevronRight,
   FolderKanban,
-  DollarSign,
   Loader2
 } from 'lucide-react';
 
@@ -44,14 +43,13 @@ export function Sidebar({ pendingUpdatesCount = 0, offlineSitesCount = 0, isDbCo
     return null;
   }
 
-  // Top General Items
+  // Top General Items (Operaciones & Infraestructura)
   const topNavItems = [
-    { label: 'Resumen General', href: '/', icon: LayoutDashboard },
-    { label: 'Servicios y Activos', href: '/services', icon: Globe, badge: offlineSitesCount > 0 ? `${offlineSitesCount} caídos` : undefined, badgeVariant: 'danger' },
-    { label: 'Clientes CRM 360°', href: '/clients', icon: Users },
-    { label: 'Proyectos & Pipeline', href: '/projects', icon: FolderKanban },
-    { label: 'Finanzas & Objetivos', href: '/finances', icon: DollarSign },
-    { label: 'Equipo Virtual', href: '/team', icon: Sparkles },
+    { label: 'Resumen', href: '/', icon: LayoutDashboard },
+    { label: 'Sitios', href: '/services', icon: Globe, badge: offlineSitesCount > 0 ? `${offlineSitesCount} caídos` : undefined, badgeVariant: 'danger' },
+    { label: 'Clientes', href: '/clients', icon: Users },
+    { label: 'Proyectos', href: '/projects', icon: FolderKanban },
+    { label: 'Equipo Técnico', href: '/team', icon: Sparkles },
   ];
 
   // WordPress Specific Submenu Items
