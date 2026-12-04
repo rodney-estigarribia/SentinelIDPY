@@ -3,7 +3,7 @@
  * Plugin Name: SentinelIDPY Connector
  * Description: Conector REST API para reportes de mantenimiento, infraestructura y seguridad personalizados de SentinelIDPY.
  * Author: Rodney Estigarribia - Impulsos Digitales
- * Version: 4.9
+ * Version: 4.10
  */
 
 // Evitar acceso directo
@@ -22,7 +22,7 @@ register_activation_hook( __FILE__, function() {
 } );
 
 // --- Auto-update via GitHub Releases ---
-define( 'SENTINEL_PLUGIN_VERSION', '4.9' );
+define( 'SENTINEL_PLUGIN_VERSION', '4.10' );
 define( 'SENTINEL_GITHUB_REPO', 'rodney-estigarribia/SentinelIDPY' );
 
 add_filter( 'pre_set_site_transient_update_plugins', 'sentinel_check_for_update' );
@@ -114,12 +114,6 @@ add_action( 'rest_api_init', function () {
         'methods'  => 'GET',
         'callback' => 'get_wordfence_blocked_stats',
         'permission_callback' => 'verify_wf_report_token'
-    ) );
-    // Debug endpoint - no auth required
-    register_rest_route( 'sentinel/v1', '/debug-headers', array(
-        'methods'  => 'GET',
-        'callback' => 'sentinel_debug_headers',
-        'permission_callback' => '__return_true'
     ) );
     // Updates
     register_rest_route( 'sentinel/v1', '/updates', array(
@@ -304,15 +298,15 @@ function sentinel_render_token_field() {
  * Verifica que el header X-WF-Report-Token coincida con la constante interna.
  */
 function verify_wf_report_token( WP_REST_Request $request ) {
-    $secret_token = get_wf_report_token();
+    $secret_token = (string) get_wf_report_token();
 
-    // Forzamos que el token sea fuerte (ej. un UUID o Hash SHA de 32+ caracteres) para evitar fuerza bruta.
+    // Si el token no está configurado o es menor a 32 caracteres, rechazar silenciosamente con 403
+    // sin revelar el estado de configuración del plugin.
     if ( strlen( $secret_token ) < 32 ) {
-        error_log('Sentinel: Token no configurado o muy corto. Longitud: ' . strlen($secret_token));
         return new WP_Error(
             'rest_forbidden',
-            esc_html__( 'El token de seguridad no está configurado o es demasiado corto. Configúralo en Configuración → SentinelIDPY con al menos 32 caracteres.', 'text-domain' ),
-            array( 'status' => 500 )
+            esc_html__( 'Token inválido o faltante.', 'text-domain' ),
+            array( 'status' => 403 )
         );
     }
 
@@ -337,11 +331,7 @@ function verify_wf_report_token( WP_REST_Request $request ) {
         }
     }
 
-    error_log('Sentinel: Provided token: ' . ($provided_token ? substr($provided_token, 0, 10) . '...' : 'NULL'));
-    error_log('Sentinel: Expected token: ' . substr($secret_token, 0, 10) . '...');
-    error_log('Sentinel: Token match: ' . ($provided_token === $secret_token ? 'YES' : 'NO'));
-
-    if ( $provided_token === $secret_token ) {
+    if ( is_string( $provided_token ) && $provided_token !== '' && hash_equals( $secret_token, $provided_token ) ) {
         return true;
     }
 
@@ -859,34 +849,9 @@ function sentinel_stats_inner( $request = null ) {
                 }
             }
 
-            $shell_exec_enabled = function_exists('shell_exec');
- 
-            // Intentar obtener el tamaño mediante shell du con timeout estricto
-            if ($shell_exec_enabled) {
-                try {
-                    // En modo uptime solo permitimos 5s para no bloquear; en modo reporte hasta 10s
-                    $du_timeout = $is_uptime_mode ? 5 : 10;
-                    $cmds = array(
-                        "timeout {$du_timeout} du -sb " . escapeshellarg($target_dir),
-                        "/usr/bin/timeout {$du_timeout} /usr/bin/du -sb " . escapeshellarg($target_dir),
-                        "timeout {$du_timeout} du -sb " . escapeshellarg(ABSPATH),
-                        "/usr/bin/timeout {$du_timeout} /usr/bin/du -sb " . escapeshellarg(ABSPATH)
-                    );
-                    
-                    foreach ($cmds as $cmd) {
-                        $du_out = @shell_exec($cmd . ' 2>/dev/null');
-                        if ($du_out && preg_match('/^(\d+)/', trim($du_out), $m)) {
-                            $site_size_bytes = (int) $m[1];
-                            break;
-                        }
-                    }
-                } catch (\Throwable $e) {
-                    error_log('Sentinel: Error running du via shell_exec: ' . $e->getMessage());
-                }
-            }
-
-            if ($site_size_bytes === 0 && ! $is_uptime_mode) {
-                // Fallback con iterador PHP solo en modo reporte completo (no en uptime para no colgar)
+            // Calcular tamaño del directorio con recorrido nativo en PHP (sin shell_exec).
+            // Solo en modo reporte completo para evitar bloqueos en chequeos de uptime.
+            if ( ! $is_uptime_mode ) {
                 $path_to_scan = ABSPATH;
                 if (!empty($target_dir) && $target_dir !== '/' && @is_readable($target_dir)) {
                     $path_to_scan = $target_dir;
@@ -1072,96 +1037,8 @@ function sentinel_stats_inner( $request = null ) {
 }
 
 /**
- * Debug endpoint to show all headers received by the server
- */
-function sentinel_debug_headers( WP_REST_Request $request ) {
-    global $wpdb;
-    
-    // Detectar el directorio home
-    $target_dir = ABSPATH;
-    $document_roots = array('/public_html', '/public_shtml', '/httpdocs', '/httpsdocs', '/www');
-    foreach ($document_roots as $root) {
-        $pos = strpos($target_dir, $root);
-        if ($pos !== false) {
-            $target_dir = substr($target_dir, 0, $pos);
-            break;
-        }
-    }
-    
-    $shell_exec_enabled = function_exists('shell_exec');
-    
-    // DB size usando SHOW TABLE STATUS
-    $db_size_bytes = 0;
-    try {
-        $tables = $wpdb->get_results("SHOW TABLE STATUS");
-        if (is_array($tables)) {
-            foreach ($tables as $table) {
-                $db_size_bytes += (int) (isset($table->Data_length) ? $table->Data_length : 0) + (int) (isset($table->Index_length) ? $table->Index_length : 0);
-            }
-        }
-    } catch (\Throwable $e) {}
-
-    return array(
-        'message'          => 'Headers Debug Info',
-        'plugin_version'   => defined('SENTINEL_PLUGIN_VERSION') ? SENTINEL_PLUGIN_VERSION : 'unknown',
-        'plugin_file_mtime' => filemtime( __FILE__ ),
-        'plugin_file'      => __FILE__,
-        'request_headers' => $request->get_headers(),
-        'server_http_vars' => array_filter($_SERVER, function($key) {
-            return strpos($key, 'HTTP_') === 0;
-        }, ARRAY_FILTER_USE_KEY),
-        'php_headers' => function_exists('getallheaders') ? getallheaders() : 'N/A',
-        'wf_report_token_vars' => array(
-            'request_get_header_underscore' => $request->get_header('x_wf_report_token'),
-            'request_get_header_hyphen' => $request->get_header('x-wf-report-token'),
-            'server_var' => $_SERVER['HTTP_X_WF_REPORT_TOKEN'] ?? 'NOT SET',
-            'saved_token_length' => strlen(get_wf_report_token()),
-            'saved_token_md5' => md5(get_wf_report_token())
-        ),
-        'wordfence_keys' => class_exists('wfConfig') ? array(
-            'rulesLastUpdated' => wfConfig::get('rulesLastUpdated'),
-            'lastRulesUpdateSuccess' => wfConfig::get('lastRulesUpdateSuccess'),
-            'lastRulesUpdateFailed' => wfConfig::get('lastRulesUpdateFailed'),
-            'wafRulesLastUpdated' => wfConfig::get('wafRulesLastUpdated'),
-            'rules_file_mtime' => file_exists(WP_CONTENT_DIR . '/wflogs/rules.php') ? filemtime(WP_CONTENT_DIR . '/wflogs/rules.php') : 'NOT FOUND',
-        ) : 'N/A',
-        'wordfence_waf_keys' => class_exists('wfWAF') ? array(
-            'rulesLastUpdated' => \wfWAF::getInstance()->getStorageEngine()->getConfig('rulesLastUpdated'),
-            'lastRulesUpdateSuccess' => \wfWAF::getInstance()->getStorageEngine()->getConfig('lastRulesUpdateSuccess'),
-            'lastRulesUpdateFailed' => \wfWAF::getInstance()->getStorageEngine()->getConfig('lastRulesUpdateFailed'),
-        ) : 'N/A',
-        'storage_debug' => array(
-            'target_dir' => $target_dir,
-            'abspath' => ABSPATH,
-            'shell_exec_enabled' => $shell_exec_enabled,
-            'du_commands_test' => (function() use ($target_dir, $shell_exec_enabled) {
-                $du_results = array();
-                if ($shell_exec_enabled) {
-                    $cmds_to_test = array(
-                        'du_sb_target' => 'du -sb ' . escapeshellarg($target_dir),
-                        'du_sb_abspath' => 'du -sb ' . escapeshellarg(ABSPATH),
-                        'timeout_du_sb_target' => 'timeout 3 du -sb ' . escapeshellarg($target_dir),
-                        '/usr/bin/du_sb_target' => '/usr/bin/du -sb ' . escapeshellarg($target_dir),
-                        '/bin/du_sb_target' => '/bin/du -sb ' . escapeshellarg($target_dir)
-                    );
-                    foreach ($cmds_to_test as $lbl => $cmd) {
-                        $out = @shell_exec($cmd . ' 2>/dev/null');
-                        $du_results[$lbl] = $out ? trim($out) : 'FAILED';
-                    }
-                } else {
-                    $du_results['shell_exec'] = 'DISABLED';
-                }
-                return $du_results;
-            })(),
-            'db_size_bytes' => $db_size_bytes,
-            'saved_transient' => get_transient('sentinel_storage_info_v4')
-        )
-    );
-}
-
-/**
- * Calcula recursivamente el tamaño de un directorio en bytes como respaldo si shell_exec no está disponible.
- * Utiliza opendir recursivo para evitar excepciones del Iterator de PHP y permitir saltar subdirectorios sin permisos.
+ * Calcula recursivamente el tamaño de un directorio en bytes utilizando opendir nativo de PHP.
+ * Evita excepciones del Iterator de PHP y permite saltar subdirectorios sin permisos.
  */
 function sentinel_get_directory_size_fallback( $path, &$start_time = null, &$completed = true ) {
     if ( $start_time === null ) {
