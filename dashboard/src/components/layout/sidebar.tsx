@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useSearchParams } from 'next/navigation';
 import Image from 'next/image';
 import {
   LayoutDashboard,
@@ -24,6 +24,12 @@ import {
 
 interface SidebarProps {
   pendingUpdatesCount?: number;
+  wpUpdateCounts?: {
+    plugins: number;
+    themes: number;
+    core: number;
+    translations: number;
+  };
   offlineSitesCount?: number;
   isDbConnected?: boolean;
 }
@@ -36,30 +42,63 @@ function WPIcon({ className = 'w-4 h-4' }: { className?: string }) {
   );
 }
 
-export function Sidebar({ pendingUpdatesCount = 0, offlineSitesCount = 0, isDbConnected = false }: SidebarProps) {
+export function Sidebar({
+  pendingUpdatesCount = 0,
+  wpUpdateCounts = { plugins: 0, themes: 0, core: 0, translations: 0 },
+  offlineSitesCount = 0,
+  isDbConnected = false,
+}: SidebarProps) {
   const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const currentType = searchParams.get('type');
 
   if (pathname === '/login') {
     return null;
   }
 
   // Top General Items (Operaciones & Infraestructura)
-  const topNavItems = [
+  const topNavItems: Array<{
+    label: string;
+    href: string;
+    icon: any;
+    badge?: string;
+    badgeVariant?: string;
+    hasSitesSubmenu?: boolean;
+  }> = [
     { label: 'Resumen', href: '/', icon: LayoutDashboard },
-    { label: 'Sitios', href: '/services', icon: Globe, badge: offlineSitesCount > 0 ? `${offlineSitesCount} caídos` : undefined, badgeVariant: 'danger' },
+    {
+      label: 'Sitios',
+      href: '/services',
+      icon: Globe,
+      badge: offlineSitesCount > 0 ? `${offlineSitesCount} caídos` : undefined,
+      badgeVariant: 'danger',
+      hasSitesSubmenu: true,
+    },
     { label: 'Clientes', href: '/clients', icon: Users },
     { label: 'Proyectos', href: '/projects', icon: FolderKanban },
     { label: 'Equipo Técnico', href: '/team', icon: Sparkles },
   ];
 
   // WordPress Specific Submenu Items
-  const wpSubItems = [
-    { label: 'Actualizaciones Masivas', href: '/updates', icon: RefreshCw, badge: pendingUpdatesCount > 0 ? `${pendingUpdatesCount}` : undefined, badgeVariant: 'warning' },
+  const wpSubItems: Array<{
+    label: string;
+    href: string;
+    icon: any;
+    badge?: string;
+    badgeVariant?: string;
+  }> = [
     { label: 'Plugins y Temas', href: '/plugins', icon: Layers },
     { label: 'Seguridad y Wordfence', href: '/security', icon: ShieldAlert },
     { label: 'Copias de Seguridad', href: '/backups', icon: HardDrive },
     { label: 'Agencia y White-Label', href: '/agency', icon: Sparkles },
     { label: 'Plantillas de Configuración', href: '/templates', icon: Sliders },
+  ];
+
+  const updateSubItems = [
+    { label: 'Plugins', href: '/updates?type=plugin', typeKey: 'plugin', count: wpUpdateCounts.plugins },
+    { label: 'Temas', href: '/updates?type=theme', typeKey: 'theme', count: wpUpdateCounts.themes },
+    { label: 'WordPress', href: '/updates?type=wordpress', typeKey: 'wordpress', count: wpUpdateCounts.core },
+    { label: 'Traducción', href: '/updates?type=translation', typeKey: 'translation', count: wpUpdateCounts.translations },
   ];
 
   // Bottom Items
@@ -68,11 +107,14 @@ export function Sidebar({ pendingUpdatesCount = 0, offlineSitesCount = 0, isDbCo
     { label: 'Ajustes y Canales', href: '/settings', icon: Settings },
   ];
 
-  const isCurrentWpRoute = wpSubItems.some(
-    (item) => pathname === item.href || (item.href !== '/' && pathname.startsWith(item.href))
-  );
+  const isCurrentWpRoute =
+    pathname.startsWith('/updates') ||
+    wpSubItems.some(
+      (item) => pathname === item.href || (item.href !== '/' && pathname.startsWith(item.href))
+    );
 
   const [isWpOpen, setIsWpOpen] = useState(true);
+  const [isUpdatesOpen, setIsUpdatesOpen] = useState(true);
   const [navigatingHref, setNavigatingHref] = useState<string | null>(null);
 
   // Reset navigating state when pathname changes
@@ -117,37 +159,127 @@ export function Sidebar({ pendingUpdatesCount = 0, offlineSitesCount = 0, isDbCo
           const isNavigating = navigatingHref === item.href && pathname !== item.href;
 
           return (
-            <Link
-              key={item.href}
-              href={item.href}
-              prefetch={true}
-              onClick={() => setNavigatingHref(item.href)}
-              className={`flex items-center justify-between px-3 py-2 rounded-lg transition-colors ${
-                isActive
-                  ? 'bg-sky-50 dark:bg-sky-500/15 text-sky-700 dark:text-sky-300 font-semibold border border-sky-200 dark:border-sky-500/30'
-                  : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-900 hover:text-slate-900 dark:hover:text-white'
-              }`}
-            >
-              <div className="flex items-center gap-3">
-                {isNavigating ? (
-                  <Loader2 className="w-4 h-4 text-sky-600 dark:text-sky-400 animate-spin" />
-                ) : (
-                  <Icon className={`w-4 h-4 ${isActive ? 'text-sky-600 dark:text-sky-400' : 'text-slate-400 dark:text-slate-400'}`} />
+            <div key={item.href}>
+              <Link
+                href={item.href}
+                prefetch={true}
+                onClick={() => setNavigatingHref(item.href)}
+                className={`flex items-center justify-between px-3 py-2 rounded-lg transition-colors ${
+                  isActive
+                    ? 'bg-sky-50 dark:bg-sky-500/15 text-sky-700 dark:text-sky-300 font-semibold border border-sky-200 dark:border-sky-500/30'
+                    : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-900 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                <div className="flex items-center gap-3">
+                  {isNavigating ? (
+                    <Loader2 className="w-4 h-4 text-sky-600 dark:text-sky-400 animate-spin" />
+                  ) : (
+                    <Icon className={`w-4 h-4 ${isActive ? 'text-sky-600 dark:text-sky-400' : 'text-slate-400 dark:text-slate-400'}`} />
+                  )}
+                  <span>{item.label}</span>
+                </div>
+                {item.badge && (
+                  <span
+                    className={`text-xs px-2 py-0.5 rounded-full font-bold ${
+                      item.badgeVariant === 'danger'
+                        ? 'bg-rose-100 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300 border border-rose-200 dark:border-rose-500/30'
+                        : 'bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300 border border-amber-200 dark:border-amber-500/30'
+                    }`}
+                  >
+                    {item.badge}
+                  </span>
                 )}
-                <span>{item.label}</span>
-              </div>
-              {item.badge && (
-                <span
-                  className={`text-xs px-2 py-0.5 rounded-full font-bold ${
-                    item.badgeVariant === 'danger'
-                      ? 'bg-rose-100 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300 border border-rose-200 dark:border-rose-500/30'
-                      : 'bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300 border border-amber-200 dark:border-amber-500/30'
-                  }`}
-                >
-                  {item.badge}
-                </span>
+              </Link>
+
+              {item.hasSitesSubmenu && (
+                <div className="mt-1 ml-4 pl-3 border-l border-slate-200 dark:border-slate-800 space-y-1">
+                  <Link
+                    href="/services"
+                    prefetch={true}
+                    className={`flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-xs transition-colors ${
+                      pathname === '/services'
+                        ? 'bg-sky-50 dark:bg-sky-500/15 text-sky-700 dark:text-sky-300 font-semibold border border-sky-200 dark:border-sky-500/30'
+                        : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-900 hover:text-slate-900 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    <Globe className={`w-3.5 h-3.5 ${pathname === '/services' ? 'text-sky-600 dark:text-sky-400' : 'text-slate-400 dark:text-slate-500'}`} />
+                    <span>Gestionar sitios</span>
+                  </Link>
+
+                  {/* Actualizaciones Collapsible Group inside Sitios */}
+                  <div>
+                    <div className="flex items-center justify-between">
+                      <Link
+                        href="/updates"
+                        prefetch={true}
+                        onClick={() => setNavigatingHref('/updates')}
+                        className={`flex-1 flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs transition-colors ${
+                          pathname === '/updates' && !currentType
+                            ? 'bg-sky-50 dark:bg-sky-500/15 text-sky-700 dark:text-sky-300 font-semibold border border-sky-200 dark:border-sky-500/30'
+                            : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-900 hover:text-slate-900 dark:hover:text-slate-200'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2.5">
+                          <RefreshCw className={`w-3.5 h-3.5 ${pathname === '/updates' ? 'text-sky-600 dark:text-sky-400' : 'text-slate-400 dark:text-slate-500'}`} />
+                          <span>Actualizaciones</span>
+                        </div>
+                        <span className="text-[10px] px-1.5 py-0.2 rounded-full font-bold bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300 border border-amber-200 dark:border-amber-500/30">
+                          {pendingUpdatesCount}
+                        </span>
+                      </Link>
+                      <button
+                        type="button"
+                        onClick={() => setIsUpdatesOpen((v) => !v)}
+                        className="p-1 text-slate-400 hover:text-slate-200 cursor-pointer"
+                        title="Expandir/colapsar actualizaciones"
+                      >
+                        {isUpdatesOpen ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
+                      </button>
+                    </div>
+
+                    {isUpdatesOpen && (
+                      <div className="mt-1 ml-3 pl-3 border-l border-slate-200 dark:border-slate-800 space-y-0.5">
+                        {updateSubItems.map((uItem) => {
+                          const isUActive = pathname === '/updates' && currentType === uItem.typeKey;
+                          return (
+                            <Link
+                              key={uItem.typeKey}
+                              href={uItem.href}
+                              prefetch={true}
+                              onClick={(e) => {
+                                if (pathname === '/updates') {
+                                  e.preventDefault();
+                                  window.history.replaceState(null, '', uItem.href);
+                                  window.dispatchEvent(
+                                    new CustomEvent('sentinel:updates-filter-type', { detail: uItem.typeKey })
+                                  );
+                                }
+                              }}
+                              className={`flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs transition-colors ${
+                                isUActive
+                                  ? 'bg-sky-50 dark:bg-sky-500/15 text-sky-700 dark:text-sky-300 font-semibold border border-sky-200 dark:border-sky-500/30'
+                                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-900 hover:text-slate-900 dark:hover:text-slate-200'
+                              }`}
+                            >
+                              <span>{uItem.label}</span>
+                              <span
+                                className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
+                                  uItem.count > 0
+                                    ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
+                                    : 'bg-slate-800 text-slate-400 border border-slate-700'
+                                }`}
+                              >
+                                {uItem.count}
+                              </span>
+                            </Link>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </div>
               )}
-            </Link>
+            </div>
           );
         })}
 

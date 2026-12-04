@@ -11,22 +11,24 @@ export default async function DashboardLayout({
 }) {
   const allSites = await dataService.getSites();
   const isDbConnected = dataService.isDatabaseConnected();
-  const pendingUpdatesCount = allSites
-    .filter((s) => s.type === 'wordpress')
-    .reduce(
-      (acc, s) =>
-        acc +
-        (s.pendingUpdates?.plugins || 0) +
-        (s.pendingUpdates?.themes || 0) +
-        (s.pendingUpdates?.wordpress || 0),
-      0
-    );
+  const wpSites = allSites.filter((s) => s.type === 'wordpress');
+  const wpCounts = wpSites.reduce(
+    (acc, s) => ({
+      plugins: acc.plugins + (s.pendingUpdates?.plugins || 0),
+      themes: acc.themes + (s.pendingUpdates?.themes || 0),
+      core: acc.core + (s.pendingUpdates?.wordpress || 0),
+      translations: acc.translations + (s.pendingUpdates?.translations || 0),
+    }),
+    { plugins: 0, themes: 0, core: 0, translations: 0 }
+  );
+  const pendingUpdatesCount = wpCounts.plugins + wpCounts.themes + wpCounts.core + wpCounts.translations;
   const offlineSitesCount = allSites.filter((s) => s.status === 'offline').length;
 
   return (
     <div className="min-h-full bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex font-sans">
       <Sidebar
         pendingUpdatesCount={pendingUpdatesCount}
+        wpUpdateCounts={wpCounts}
         offlineSitesCount={offlineSitesCount}
         isDbConnected={isDbConnected}
       />

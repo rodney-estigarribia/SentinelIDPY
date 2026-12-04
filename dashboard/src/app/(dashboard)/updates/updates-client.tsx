@@ -1,7 +1,8 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import {
   RefreshCw,
   Play,
@@ -16,14 +17,18 @@ import {
   Filter,
   ArrowUpCircle,
   Copy,
-  ClipboardCheck
+  ClipboardCheck,
+  ChevronDown,
+  ChevronRight
 } from 'lucide-react';
 import type { Site, Client } from '@/db/schema';
+import { Select } from '@/components/ui/form';
 
 interface UpdatesClientProps {
   sites: Site[];
   clients: Client[];
   initialSiteId?: number;
+  initialType?: string;
 }
 
 interface UpdateItem {
@@ -38,7 +43,8 @@ interface UpdateItem {
   newVersion: string;
 }
 
-export function UpdatesClient({ sites, clients, initialSiteId }: UpdatesClientProps) {
+export function UpdatesClient({ sites, clients, initialSiteId, initialType }: UpdatesClientProps) {
+  const searchParams = useSearchParams();
   // Build initial flat list
   const getInitialUpdates = (): UpdateItem[] => {
     const list: UpdateItem[] = [];
@@ -98,13 +104,35 @@ export function UpdatesClient({ sites, clients, initialSiteId }: UpdatesClientPr
   const [selectedKeys, setSelectedKeys] = useState<string[]>(
     initialSiteId
       ? allUpdates.filter((u) => u.siteId === initialSiteId).map((u) => `${u.siteId}:${u.slug}`)
-      : allUpdates.map((u) => `${u.siteId}:${u.slug}`)
+      : []
   );
+  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
 
   const [filterSiteId, setFilterSiteId] = useState<string>(
     initialSiteId ? String(initialSiteId) : 'all'
   );
-  const [filterType, setFilterType] = useState<string>('all');
+  const [filterType, setFilterType] = useState<string>(initialType || 'all');
+  const [groupBy, setGroupBy] = useState<'site' | 'item'>('site');
+
+  useEffect(() => {
+    const t = searchParams.get('type');
+    if (t) {
+      setFilterType(t === 'wordpress' ? 'core' : t);
+    } else if (!initialType) {
+      setFilterType('all');
+    }
+    const sId = searchParams.get('siteId');
+    if (sId) setFilterSiteId(sId);
+  }, [searchParams, initialType]);
+
+  useEffect(() => {
+    const handler = (ev: Event) => {
+      const detail = (ev as CustomEvent<string>).detail;
+      setFilterType(detail === 'wordpress' ? 'core' : detail);
+    };
+    window.addEventListener('sentinel:updates-filter-type', handler);
+    return () => window.removeEventListener('sentinel:updates-filter-type', handler);
+  }, []);
 
   // Execution state
   const [isRunning, setIsRunning] = useState(false);
@@ -128,6 +156,24 @@ export function UpdatesClient({ sites, clients, initialSiteId }: UpdatesClientPr
     const matchesType = filterType === 'all' || u.type === filterType;
     return matchesSite && matchesType;
   });
+
+  const groupedUpdates = useMemo(() => {
+    const map = new Map<string, { title: string; subtitle: string; siteUrl?: string; siteId?: number; items: UpdateItem[] }>();
+    for (const item of filteredUpdates) {
+      const groupKey = groupBy === 'site' ? `site:${item.siteId}` : `item:${item.type}:${item.name}`;
+      if (!map.has(groupKey)) {
+        map.set(groupKey, {
+          title: groupBy === 'site' ? item.siteUrl.replace(/\/+$/, '') : item.name,
+          subtitle: groupBy === 'site' ? `${item.siteName} • ${item.clientName}` : `${item.type === 'translation' ? 'Traducción' : item.type} • ${item.slug}`,
+          siteUrl: groupBy === 'site' ? item.siteUrl : undefined,
+          siteId: groupBy === 'site' ? item.siteId : undefined,
+          items: [],
+        });
+      }
+      map.get(groupKey)!.items.push(item);
+    }
+    return Array.from(map.entries());
+  }, [filteredUpdates, groupBy]);
 
   const handleToggleSelect = (key: string) => {
     setSelectedKeys((prev) =>
@@ -273,24 +319,23 @@ export function UpdatesClient({ sites, clients, initialSiteId }: UpdatesClientPr
   };
 
   // Run mass updates (Real backend requests)
-  const handleRunMassUpdates = async () => {
-    if (selectedKeys.length === 0) return;
+  const handleRunItems = async (itemsToRun: UpdateItem[]) => {
+    if (itemsToRun.length === 0) return;
     setIsRunning(true);
     setProgress(5);
     setCompletedCount(0);
     setLogs([
       `[SentinelIDPY] Iniciando orquestación de actualizaciones masivas en vivo...`,
-      `[SentinelIDPY] Total componentes seleccionados: ${selectedKeys.length}`,
+      `[SentinelIDPY] Total componentes seleccionados: ${itemsToRun.length}`,
     ]);
 
-    const total = selectedKeys.length;
+    const total = itemsToRun.length;
     let done = 0;
     const successfulKeys: string[] = [];
 
     for (let i = 0; i < total; i++) {
-      const key = selectedKeys[i];
-      const item = allUpdates.find((u) => `${u.siteId}:${u.slug}` === key);
-      if (!item) continue;
+      const item = itemsToRun[i];
+      const key = `${item.siteId}:${item.slug}`;
 
       setCurrentStep(`Actualizando ${item.name} en ${item.siteName}...`);
 
@@ -356,6 +401,13 @@ export function UpdatesClient({ sites, clients, initialSiteId }: UpdatesClientPr
       `[SentinelIDPY] Proceso finalizado. ${successfulKeys.length}/${total} componentes actualizados.`,
       ...prev,
     ]);
+  };
+
+  const handleRunMassUpdates = async () => {
+    const items = selectedKeys
+      .map((k) => allUpdates.find((u) => `${u.siteId}:${u.slug}` === k))
+      .filter((u): u is UpdateItem => Boolean(u));
+    await handleRunItems(items);
   };
 
   return (
@@ -480,10 +532,10 @@ export function UpdatesClient({ sites, clients, initialSiteId }: UpdatesClientPr
           {/* Site Selector */}
           <div className="flex items-center gap-2">
             <Filter className="w-4 h-4 text-slate-400" />
-            <select
+            <Select
               value={filterSiteId}
               onChange={(e) => setFilterSiteId(e.target.value)}
-              className="bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-1.5 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500"
+              className="!w-auto min-w-[180px] !py-1.5"
             >
               <option value="all">Todos los Sitios ({sites.length})</option>
               {sites.map((s) => (
@@ -491,7 +543,7 @@ export function UpdatesClient({ sites, clients, initialSiteId }: UpdatesClientPr
                   {s.name}
                 </option>
               ))}
-            </select>
+            </Select>
           </div>
 
           {/* Sync Button */}
@@ -504,6 +556,16 @@ export function UpdatesClient({ sites, clients, initialSiteId }: UpdatesClientPr
             <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin text-emerald-600' : ''}`} />
             <span>Sincronizar</span>
           </button>
+
+          {/* Group By Selector (MainWP style) */}
+          <Select
+            value={groupBy}
+            onChange={(e) => setGroupBy(e.target.value as 'site' | 'item')}
+            className="!w-auto min-w-[240px] !py-1.5 font-semibold"
+          >
+            <option value="site">Mostrar las actualizaciones por sitio</option>
+            <option value="item">Mostrar las actualizaciones por plugin / ítem</option>
+          </Select>
 
           {/* Component Type Filter Buttons */}
           <div className="flex items-center gap-1.5 pl-2 border-l border-slate-200 dark:border-slate-800">
@@ -551,25 +613,37 @@ export function UpdatesClient({ sites, clients, initialSiteId }: UpdatesClientPr
           </div>
         </div>
 
-        {/* Mass Update Button */}
-        <button
-          onClick={handleRunMassUpdates}
-          disabled={selectedKeys.length === 0 || isRunning}
-          className="flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition-all disabled:opacity-50 shadow-md shadow-emerald-600/20 cursor-pointer"
-        >
-          <Play className={`w-3.5 h-3.5 ${isRunning ? 'animate-spin' : ''}`} />
-          <span>
-            {isRunning ? 'Ejecutando...' : `Instalar ${selectedKeys.length} Actualizaciones`}
-          </span>
-        </button>
+        {/* Mass Update Buttons (MainWP style) */}
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={handleRunMassUpdates}
+            disabled={selectedKeys.length === 0 || isRunning}
+            className="flex items-center justify-center gap-2 px-4 py-2 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition-all disabled:opacity-40 shadow-sm cursor-pointer"
+          >
+            <Play className={`w-3.5 h-3.5 ${isRunning ? 'animate-spin' : ''}`} />
+            <span>
+              {isRunning ? 'Ejecutando...' : `Actualizar seleccionados (${selectedKeys.length})`}
+            </span>
+          </button>
+
+          <button
+            onClick={() => handleRunItems(filteredUpdates)}
+            disabled={filteredUpdates.length === 0 || isRunning}
+            className="flex items-center justify-center gap-2 px-4 py-2 rounded-full bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold transition-all disabled:opacity-40 shadow-sm cursor-pointer"
+          >
+            <ArrowUpCircle className="w-3.5 h-3.5" />
+            <span>Actualizar todos ({filteredUpdates.length})</span>
+          </button>
+        </div>
       </div>
 
-      {/* Updates Table */}
+      {/* MainWP-style Collapsible Updates Table */}
       <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/40 shadow-sm overflow-hidden">
         <table className="w-full text-left text-xs text-slate-700 dark:text-slate-300">
-          <thead className="bg-slate-50 dark:bg-slate-950/80 text-slate-600 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800 font-semibold uppercase tracking-wider text-[10px]">
+          <thead className="bg-slate-50 dark:bg-slate-950/80 text-slate-600 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800 font-semibold text-[11px]">
             <tr>
-              <th className="py-3 px-4 w-10">
+              <th className="py-3 px-3 w-8" />
+              <th className="py-3 px-3 w-8">
                 <input
                   type="checkbox"
                   checked={
@@ -583,18 +657,16 @@ export function UpdatesClient({ sites, clients, initialSiteId }: UpdatesClientPr
                   className="w-4 h-4 rounded border-slate-300 dark:border-slate-700 text-emerald-600 focus:ring-0 bg-white dark:bg-slate-900 cursor-pointer"
                 />
               </th>
-              <th className="py-3 px-4">Componente a Actualizar</th>
-              <th className="py-3 px-4">Tipo</th>
-              <th className="py-3 px-4">Sitio / Cliente</th>
-              <th className="py-3 px-4">Versión Actual</th>
-              <th className="py-3 px-4">Nueva Versión</th>
+              <th className="py-3 px-4">{groupBy === 'site' ? 'Web' : 'Componente'}</th>
+              <th className="py-3 px-4">{filteredUpdates.length} Actualizaciones</th>
+              <th className="py-3 px-4">Cliente</th>
               <th className="py-3 px-4 text-right">Acción</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60 font-medium">
+          <tbody className="divide-y divide-slate-200 dark:divide-slate-800/60 font-medium">
             {filteredUpdates.length === 0 ? (
               <tr>
-                <td colSpan={7} className="py-12 text-center text-slate-500 dark:text-slate-400">
+                <td colSpan={6} className="py-12 text-center text-slate-500 dark:text-slate-400">
                   <CheckCircle2 className="w-8 h-8 text-emerald-500 mx-auto mb-2 opacity-80" />
                   <p className="font-semibold text-slate-700 dark:text-slate-200">
                     Todos los componentes están al día
@@ -605,83 +677,196 @@ export function UpdatesClient({ sites, clients, initialSiteId }: UpdatesClientPr
                 </td>
               </tr>
             ) : (
-              filteredUpdates.map((item) => {
-                const key = `${item.siteId}:${item.slug}`;
-                const isSelected = selectedKeys.includes(key);
+              groupedUpdates.map(([groupKey, group]) => {
+                const groupKeys = group.items.map((u) => `${u.siteId}:${u.slug}`);
+                const allGroupSelected = groupKeys.every((k) => selectedKeys.includes(k));
+                const isExpanded = Boolean(expandedGroups[groupKey]);
 
                 return (
-                  <tr
-                    key={key}
-                    onClick={() => handleToggleSelect(key)}
-                    className={`cursor-pointer transition-colors ${
-                      isSelected
-                        ? 'bg-emerald-50 dark:bg-emerald-500/10 hover:bg-emerald-100/60 dark:hover:bg-emerald-500/15'
-                        : 'hover:bg-slate-50 dark:hover:bg-slate-800/20'
-                    }`}
-                  >
-                    <td className="py-3.5 px-4">
-                      <input
-                        type="checkbox"
-                        checked={isSelected}
-                        onChange={() => {}}
-                        className="w-4 h-4 rounded border-slate-300 dark:border-slate-700 text-emerald-600 focus:ring-0 bg-white dark:bg-slate-900 cursor-pointer"
-                      />
-                    </td>
-
-                    <td className="py-3.5 px-4 font-bold text-slate-900 dark:text-white">
-                      {item.name}
-                      <span className="text-[11px] text-slate-500 dark:text-slate-400 font-mono block font-normal">
-                        {item.slug}
-                      </span>
-                    </td>
-
-                    <td className="py-3.5 px-4">
-                      <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase border ${
-                        item.type === 'plugin'
-                          ? 'bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-800'
-                          : item.type === 'theme'
-                          ? 'bg-purple-50 dark:bg-purple-900/30 text-purple-700 dark:text-purple-300 border-purple-200 dark:border-purple-800'
-                          : item.type === 'core'
-                          ? 'bg-emerald-50 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
-                          : 'bg-amber-50 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800'
-                      }`}>
-                        {item.type === 'translation' ? 'Traducción' : item.type}
-                      </span>
-                    </td>
-
-                    <td className="py-3.5 px-4">
-                      <span className="text-slate-900 dark:text-white font-semibold">{item.siteName}</span>
-                      <span className="text-slate-500 dark:text-slate-400 block text-[11px]">{item.clientName}</span>
-                    </td>
-
-                    <td className="py-3.5 px-4 font-mono text-slate-600 dark:text-slate-400">{item.currentVersion}</td>
-
-                    <td className="py-3.5 px-4 font-mono text-emerald-600 dark:text-emerald-400 font-bold">
-                      {item.newVersion}
-                    </td>
-
-                    <td className="py-3.5 px-4 text-right">
-                      <div className="flex items-center justify-end gap-2" onClick={(e) => e.stopPropagation()}>
+                  <React.Fragment key={groupKey}>
+                    {/* Parent Row */}
+                    <tr className="hover:bg-slate-50 dark:hover:bg-slate-800/30 transition-colors">
+                      <td className="py-3.5 px-3 text-center">
                         <button
-                          onClick={(e) => handleUpdateSingle(item, e)}
-                          disabled={isRunning}
-                          title={`Actualizar solo ${item.name}`}
-                          className="px-2.5 py-1 rounded bg-slate-100 hover:bg-emerald-600 hover:text-white dark:bg-slate-800 dark:hover:bg-emerald-600 dark:text-slate-300 text-slate-700 text-[11px] font-semibold border border-slate-200 dark:border-slate-700 transition-colors disabled:opacity-50 cursor-pointer inline-flex items-center gap-1 shadow-xs"
+                          type="button"
+                          onClick={() =>
+                            setExpandedGroups((prev) => ({ ...prev, [groupKey]: !prev[groupKey] }))
+                          }
+                          className="p-1 rounded hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-500 dark:text-slate-300 cursor-pointer"
+                          title={isExpanded ? 'Contraer' : 'Expandir'}
                         >
-                          <ArrowUpCircle className="w-3 h-3" />
-                          <span>Actualizar</span>
+                          {isExpanded ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
                         </button>
+                      </td>
 
-                        <Link
-                          href={`/services/${item.siteId}`}
-                          className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-white inline-flex items-center"
-                          title="Ver ficha de servicio"
+                      <td className="py-3.5 px-3">
+                        <input
+                          type="checkbox"
+                          checked={allGroupSelected}
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              setSelectedKeys((prev) => Array.from(new Set([...prev, ...groupKeys])));
+                            } else {
+                              setSelectedKeys((prev) => prev.filter((k) => !groupKeys.includes(k)));
+                            }
+                          }}
+                          className="w-4 h-4 rounded border-slate-300 dark:border-slate-700 text-emerald-600 focus:ring-0 bg-white dark:bg-slate-900 cursor-pointer"
+                        />
+                      </td>
+
+                      <td className="py-3.5 px-4">
+                        {group.siteUrl ? (
+                          <div>
+                            <a
+                              href={`${group.siteUrl.replace(/\/+$/, '')}/wp-admin`}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="font-bold text-blue-600 dark:text-blue-400 hover:underline inline-flex items-center gap-1"
+                            >
+                              <ExternalLink className="w-3.5 h-3.5" />
+                              <span>{group.title}</span>
+                            </a>
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400 font-normal">
+                              {group.title.replace(/^https?:\/\//, '')}
+                            </div>
+                          </div>
+                        ) : (
+                          <div>
+                            <span className="font-bold text-slate-900 dark:text-white">{group.title}</span>
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400 font-normal">
+                              {group.subtitle}
+                            </div>
+                          </div>
+                        )}
+                      </td>
+
+                      <td className="py-3.5 px-4 font-semibold text-slate-700 dark:text-slate-200">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedGroups((prev) => ({ ...prev, [groupKey]: !prev[groupKey] }))
+                          }
+                          className="hover:text-blue-400 cursor-pointer"
                         >
-                          <ExternalLink className="w-3.5 h-3.5" />
-                        </Link>
-                      </div>
-                    </td>
-                  </tr>
+                          {group.items.length} {group.items.length === 1 ? 'Actualización' : 'Actualizaciones'}
+                        </button>
+                      </td>
+
+                      <td className="py-3.5 px-4 text-slate-600 dark:text-slate-300">
+                        {groupBy === 'site' ? group.items[0]?.clientName || 'Sin cliente' : `${group.items.length} sitio(s)`}
+                      </td>
+
+                      <td className="py-3.5 px-4 text-right">
+                        <button
+                          type="button"
+                          onClick={() => handleRunItems(group.items)}
+                          disabled={isRunning}
+                          className="px-3.5 py-1.5 rounded-full bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white text-[11px] font-semibold transition-colors cursor-pointer"
+                        >
+                          Actualización
+                        </button>
+                      </td>
+                    </tr>
+
+                    {/* Expanded Sub-Table */}
+                    {isExpanded && (
+                      <tr className="bg-slate-50/70 dark:bg-slate-950/60">
+                        <td colSpan={6} className="p-3 pl-10">
+                          <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/70 overflow-hidden">
+                            <table className="w-full text-left text-xs">
+                              <thead className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 text-[11px] font-semibold">
+                                <tr>
+                                  <th className="py-2.5 px-3 w-8" />
+                                  <th className="py-2.5 px-3">{groupBy === 'site' ? 'Componente' : 'Sitio'}</th>
+                                  <th className="py-2.5 px-3">Versión</th>
+                                  <th className="py-2.5 px-3">Última</th>
+                                  <th className="py-2.5 px-3 text-right" />
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-slate-200 dark:divide-slate-800/60">
+                                {group.items.map((item) => {
+                                  const key = `${item.siteId}:${item.slug}`;
+                                  const isSelected = selectedKeys.includes(key);
+                                  const iconUrl =
+                                    item.type === 'plugin' && item.slug
+                                      ? `https://ps.w.org/${item.slug}/assets/icon-128x128.png`
+                                      : null;
+
+                                  return (
+                                    <tr
+                                      key={key}
+                                      onClick={() => handleToggleSelect(key)}
+                                      className={`cursor-pointer transition-colors ${
+                                        isSelected
+                                          ? 'bg-emerald-500/10'
+                                          : 'hover:bg-slate-50 dark:hover:bg-slate-800/30'
+                                      }`}
+                                    >
+                                      <td className="py-2.5 px-3">
+                                        <input
+                                          type="checkbox"
+                                          checked={isSelected}
+                                          onChange={() => {}}
+                                          className="w-4 h-4 rounded border-slate-300 dark:border-slate-700 text-emerald-600 focus:ring-0 cursor-pointer"
+                                        />
+                                      </td>
+
+                                      <td className="py-2.5 px-3">
+                                        <div className="flex items-center gap-2.5">
+                                          {iconUrl ? (
+                                            /* eslint-disable-next-line @next/next/no-img-element */
+                                            <img
+                                              src={iconUrl}
+                                              alt={item.name}
+                                              onError={(e) => {
+                                                (e.currentTarget as HTMLImageElement).style.display = 'none';
+                                              }}
+                                              className="w-6 h-6 rounded object-cover bg-slate-800 shrink-0"
+                                            />
+                                          ) : (
+                                            <div className="w-6 h-6 rounded bg-slate-800 flex items-center justify-center shrink-0">
+                                              <Layers className="w-3.5 h-3.5 text-slate-400" />
+                                            </div>
+                                          )}
+                                          <div>
+                                            <span className="font-semibold text-blue-600 dark:text-blue-400">
+                                              {groupBy === 'site' ? item.name : item.siteName}
+                                            </span>
+                                            <span className="block text-[10px] text-slate-500 dark:text-slate-400">
+                                              {groupBy === 'site' ? item.slug : item.siteUrl.replace(/^https?:\/\//, '')}
+                                            </span>
+                                          </div>
+                                        </div>
+                                      </td>
+
+                                      <td className="py-2.5 px-3 font-mono text-slate-600 dark:text-slate-400">
+                                        {item.currentVersion}
+                                      </td>
+
+                                      <td className="py-2.5 px-3 font-mono font-bold text-blue-600 dark:text-blue-400">
+                                        {item.newVersion}
+                                      </td>
+
+                                      <td className="py-2.5 px-3 text-right" onClick={(e) => e.stopPropagation()}>
+                                        <button
+                                          type="button"
+                                          onClick={(e) => handleUpdateSingle(item, e)}
+                                          disabled={isRunning}
+                                          className="px-3 py-1 rounded-full bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white text-[11px] font-semibold transition-colors cursor-pointer"
+                                        >
+                                          Actualización
+                                        </button>
+                                      </td>
+                                    </tr>
+                                  );
+                                })}
+                              </tbody>
+                            </table>
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                  </React.Fragment>
                 );
               })
             )}

@@ -1,4 +1,5 @@
 import React from 'react';
+import { ChevronDown } from 'lucide-react';
 
 export function Label({
   className = '',
@@ -32,13 +33,17 @@ export function Select({
   children,
   ...props
 }: React.SelectHTMLAttributes<HTMLSelectElement>) {
+  const isAutoWidth = className.includes('w-auto');
   return (
-    <select
-      className={`w-full bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg p-2.5 text-xs text-slate-950 dark:text-white focus:outline-none focus:border-sky-500 focus:ring-1 focus:ring-sky-500 shadow-sm transition-all disabled:opacity-50 ${className}`}
-      {...props}
-    >
-      {children}
-    </select>
+    <div className={`relative ${isAutoWidth ? 'inline-block w-auto' : 'w-full'}`}>
+      <select
+        className={`w-full appearance-none bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg p-2.5 pr-8 text-xs text-slate-950 dark:text-white focus:outline-none focus:border-sky-500 focus:ring-1 focus:ring-sky-500 shadow-sm transition-all disabled:opacity-50 ${className}`}
+        {...props}
+      >
+        {children}
+      </select>
+      <ChevronDown className="w-3.5 h-3.5 text-slate-400 pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2" />
+    </div>
   );
 }
 
