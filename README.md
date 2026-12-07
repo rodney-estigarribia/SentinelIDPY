@@ -4,12 +4,18 @@ Plataforma unificada de gestión, mantenimiento, seguridad y monitoreo de infrae
 
 ---
 
+## ⚡ Accesos Rápidos Comerciales & Operativos
+- 📘 **[Manual Comercial, Portafolio y SOPs](comercial/manual-comercial-y-sops.md)**: Documento maestro consolidado (portafolio y tarifas 2026, caballitos de batalla, guía de ventas por WhatsApp, alianza IDPY + SYNEXA, campaña de charlas, Campaña Upgrade 2027 y todos los SOPs operativos y de ciberseguridad).
+- 🚀 **Inicializador Satélite**: `./scripts/create-satellite.sh <nombre-proyecto>`
+
+---
+
 ## 📁 Estructura del Repositorio
 
+- **`comercial/`**: Manual maestro consolidado de estrategia comercial, tarifas, guiones y procedimientos operativos estándar (`manual-comercial-y-sops.md`).
 - **`dashboard/`**: Panel de control web desarrollado en **Next.js 15 (App Router)**, Tailwind CSS v4, Lucide Icons y Drizzle ORM. Diseñado para ejecutarse y desplegarse en **Vercel** con persistencia en **Neon Serverless Postgres** (con compatibilidad de migración a Turso).
 - **`plugin/`**: Plugin WordPress **SentinelIDPY Connector (v4.2)** con endpoints REST protegidos por token para actualizaciones de core/plugins/temas, instalación remota de paquetes ZIP/WordPress.org, restablecimiento de contraseñas, analítica ligera en base de datos local y personalización white-label.
 - **`bot/`**: Bot de Telegram y scripts históricos de monitoreo y generación de reportes en Python.
-- **`docs/`**: Documentación técnica, diagramas de arquitectura ([`sentinel_platform_architecture.md`](file:///docs/sentinel_platform_architecture.md)) y roadmaps.
 
 ---
 
