@@ -3,7 +3,7 @@
  * Plugin Name: SentinelIDPY Connector
  * Description: Conector REST API para reportes de mantenimiento, infraestructura y seguridad personalizados de SentinelIDPY.
  * Author: Rodney Estigarribia - Impulsos Digitales
- * Version: 4.10
+ * Version: 4.11
  */
 
 // Evitar acceso directo
@@ -22,7 +22,7 @@ register_activation_hook( __FILE__, function() {
 } );
 
 // --- Auto-update via GitHub Releases ---
-define( 'SENTINEL_PLUGIN_VERSION', '4.10' );
+define( 'SENTINEL_PLUGIN_VERSION', '4.11' );
 define( 'SENTINEL_GITHUB_REPO', 'rodney-estigarribia/SentinelIDPY' );
 
 add_filter( 'pre_set_site_transient_update_plugins', 'sentinel_check_for_update' );
@@ -929,15 +929,9 @@ function sentinel_stats_inner( $request = null ) {
         }
     }
 
-    // 8. Last Backup Status (UpdraftPlus)
-    $last_backup = 'No detectado';
-    if ( ! $is_uptime_mode && class_exists('UpdraftPlus') ) {
-        $backup_history = get_option('updraft_backup_history');
-        if (!empty($backup_history) && is_array($backup_history)) {
-            $latest = max(array_keys($backup_history));
-            $last_backup = date('Y-m-d H:i:s', (int) $latest);
-        }
-    }
+    // 8. Backup Health & Scheduled WP-Cron Status (UpdraftPlus) — ligero, corre también en mode=uptime
+    $backup_health = sentinel_check_backup_health();
+    $last_backup   = $backup_health['last_backup'];
 
     // 9. SSL Status
     $ssl_days_left = 'N/A';
@@ -1020,6 +1014,7 @@ function sentinel_stats_inner( $request = null ) {
             'recent_updates'  => $recent_updates,
             'pending_updates' => $pending_updates,
             'last_backup'     => $last_backup,
+            'backup_health'   => $backup_health,
             'site_health'     => $site_health_score,
             'total_active_plugins' => is_array(get_option('active_plugins')) ? count(get_option('active_plugins')) : 0
         ),
@@ -1763,23 +1758,149 @@ function sentinel_reset_user_password( WP_REST_Request $request ) {
 }
 
 /**
- * 9. COPIAS DE SEGURIDAD (UPDRAFTPLUS & ESTADO)
+ * 9. COPIAS DE SEGURIDAD (UPDRAFTPLUS, WP-CRON & ANTIGÜEDAD)
  */
-function sentinel_get_backups() {
-    $history = get_option( 'updraft_backup_history', array() );
-    $configured = class_exists( 'UpdraftPlus' );
+function sentinel_backup_max_days_for_interval( $interval ) {
+    switch ( $interval ) {
+        case 'every2hours':
+        case 'every4hours':
+        case 'every8hours':
+        case 'twicedaily':
+        case 'daily':
+            return 3;
+        case 'weekly':
+            return 10;
+        case 'fortnightly':
+            return 18;
+        case 'monthly':
+            return 35;
+        default:
+            return 10;
+    }
+}
 
-    $last_backup = 'No detectado';
+function sentinel_check_backup_health() {
+    $updraft_active = class_exists( 'UpdraftPlus' );
+    if ( ! $updraft_active ) {
+        return array(
+            'updraft_active'       => false,
+            'ok'                   => true,
+            'status'               => 'not_installed',
+            'detail'               => 'No instalado',
+            'files_interval'       => null,
+            'db_interval'          => null,
+            'next_files_cron'      => null,
+            'next_db_cron'         => null,
+            'last_backup'          => 'No detectado',
+            'last_backup_age_days' => null,
+            'backup_sets_count'    => 0,
+        );
+    }
+
+    $now            = time();
+    $files_interval = (string) get_option( 'updraft_interval', 'manual' );
+    $db_interval    = (string) get_option( 'updraft_interval_database', 'manual' );
+    if ( $files_interval === '' ) {
+        $files_interval = 'manual';
+    }
+    if ( $db_interval === '' ) {
+        $db_interval = 'manual';
+    }
+
+    $files_scheduled = ( $files_interval !== 'manual' );
+    $db_same         = ( $db_interval === 'same' );
+    $db_scheduled    = $db_same ? $files_scheduled : ( $db_interval !== 'manual' );
+
+    $next_files = function_exists( 'wp_next_scheduled' ) ? wp_next_scheduled( 'updraft_backup' ) : false;
+    $next_db    = function_exists( 'wp_next_scheduled' ) ? wp_next_scheduled( 'updraft_backup_database' ) : false;
+
+    $missing_files_cron = ( $files_scheduled && ! $next_files );
+    $missing_db_cron    = ( $db_scheduled && ! $db_same && $db_interval !== $files_interval && ! $next_db );
+
+    $overdue_grace = 24 * 3600;
+    $cron_overdue  = (
+        ( $next_files && ( $now - (int) $next_files ) > $overdue_grace ) ||
+        ( $next_db && ( $now - (int) $next_db ) > $overdue_grace )
+    );
+
+    $history           = get_option( 'updraft_backup_history', array() );
+    $backup_sets_count = is_array( $history ) ? count( $history ) : 0;
+    $last_backup       = 'No detectado';
+    $last_backup_ts    = null;
+    $age_days          = null;
+
     if ( ! empty( $history ) && is_array( $history ) ) {
-        $latest = max( array_keys( $history ) );
-        $last_backup = date( 'Y-m-d H:i:s', (int) $latest );
+        $last_backup_ts = (int) max( array_keys( $history ) );
+        $last_backup    = date( 'Y-m-d H:i:s', $last_backup_ts );
+        $age_days       = round( ( $now - $last_backup_ts ) / 86400, 1 );
+    }
+
+    $max_days_candidates = array();
+    if ( $files_scheduled ) {
+        $max_days_candidates[] = sentinel_backup_max_days_for_interval( $files_interval );
+    }
+    if ( $db_scheduled && ! $db_same ) {
+        $max_days_candidates[] = sentinel_backup_max_days_for_interval( $db_interval );
+    }
+    $max_days = ! empty( $max_days_candidates ) ? min( $max_days_candidates ) : 10;
+
+    if ( ! $files_scheduled && ! $db_scheduled ) {
+        $ok     = false;
+        $status = 'manual_only';
+        $detail = 'Solo manual';
+    } elseif ( $missing_files_cron || $missing_db_cron ) {
+        $ok     = false;
+        $status = 'missing_cron';
+        $detail = 'Sin tareas programadas';
+    } elseif ( $cron_overdue ) {
+        $ok     = false;
+        $status = 'cron_overdue';
+        $detail = 'Cron atrasado';
+    } elseif ( $last_backup_ts === null ) {
+        $ok     = false;
+        $status = 'never_run';
+        $detail = 'Sin backups';
+    } elseif ( $age_days > $max_days ) {
+        $ok     = false;
+        $status = 'stale';
+        $detail = 'Desactualizado (' . (int) round( $age_days ) . 'd)';
+    } else {
+        $ok     = true;
+        $status = 'ok';
+        $detail = 'OK (' . date( 'Y-m-d', $last_backup_ts ) . ')';
     }
 
     return array(
-        'status'           => 'success',
-        'updraft_active'   => $configured,
-        'last_backup'      => $last_backup,
-        'backup_sets_count'=> is_array( $history ) ? count( $history ) : 0,
+        'updraft_active'       => true,
+        'ok'                   => $ok,
+        'status'               => $status,
+        'detail'               => $detail,
+        'files_interval'       => $files_interval,
+        'db_interval'          => $db_interval,
+        'next_files_cron'      => $next_files ? date( 'Y-m-d H:i:s', (int) $next_files ) : null,
+        'next_db_cron'         => $next_db ? date( 'Y-m-d H:i:s', (int) $next_db ) : null,
+        'last_backup'          => $last_backup,
+        'last_backup_age_days' => $age_days,
+        'backup_sets_count'    => $backup_sets_count,
+    );
+}
+
+function sentinel_get_backups() {
+    $health = sentinel_check_backup_health();
+
+    return array(
+        'status'               => 'success',
+        'updraft_active'       => $health['updraft_active'],
+        'last_backup'          => $health['last_backup'],
+        'backup_sets_count'    => $health['backup_sets_count'],
+        'backup_ok'            => $health['ok'],
+        'backup_status'        => $health['status'],
+        'backup_detail'        => $health['detail'],
+        'files_interval'       => $health['files_interval'],
+        'db_interval'          => $health['db_interval'],
+        'next_files_cron'      => $health['next_files_cron'],
+        'next_db_cron'         => $health['next_db_cron'],
+        'last_backup_age_days' => $health['last_backup_age_days'],
     );
 }
 

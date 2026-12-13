@@ -99,6 +99,10 @@ Este documento es la **fuente única de verdad** sobre el avance, los frentes ab
 - [ ] **Canales de Alerta en Tiempo Real**:
   - [ ] Integración activa con Bot de Telegram para avisos inmediatos de caída HTTP o ataques masivos.
   - [ ] Notificaciones por Email (Resend / SMTP) y WhatsApp Webhook.
+- [x] **Monitoreo Proactivo de Backups (UpdraftPlus / WP-Cron)**:
+  - [x] Verificar desde el conector (`/sentinel/v1/stats` y `/sentinel/v1/backups`) que las tareas programadas en WP-Cron existan y estén activas (`wp_next_scheduled('updraft_backup')` y `wp_next_scheduled('updraft_backup_database')`), no solo la configuración guardada (evita casos como Misa Guaraní donde UpdraftPlus tenía la frecuencia configurada pero sin tareas programadas).
+  - [x] Alertar si el último backup exitoso supera el umbral esperado (ej. > 10 días para plan semanal, > 3 días diario, > 18 días quincenal, > 35 días mensual) o no hay próxima ejecución programada.
+  - [x] Sumar el chequeo de backups al monitor automático (`bot/src/uptime/monitor.py`), junto a uptime, espacio en disco y reglas de Wordfence, para avisar por Telegram y resolverlo proactivamente.
 - [ ] **Generador de Reportes de Mantenimiento**:
   - [ ] Reemplazar los scripts de `bot/` por un motor nativo de generación de reportes en SentinelIDPY.
   - [ ] Programar ejecución de mantenimiento preventivo mensual por cliente.
